@@ -1,0 +1,75 @@
+# The whole serving stack in one file (phase 6d).
+#
+#   start:   docker compose -f deploy/docker-compose.yml up -d
+#   status:  docker compose -f deploy/docker-compose.yml ps
+#   logs:    docker compose -f deploy/docker-compose.yml logs -f vllm
+#   stop:    docker compose -f deploy/docker-compose.yml down
+#
+#   users ──▶ gateway :9000 ──▶ vllm (GPU, NO public port)
+#                 └──────┬──────────┘
+#                  prometheus :9095 ──▶ grafana :3000   (both only on this machine)
+
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.36.0
+    # the "tuned" settings: 0.5B, cap 64, tool calling
+    command: ["Qwen/Qwen2.5-0.5B-Instruct",
+              "--max-num-seqs", "64", "--gpu-memory-utilization", "0.8", "--max-model-len", "4096",
+              "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+    environment:
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface   # models (already downloaded)
+      - ${HOME}/.cache/vllm:/root/.cache/vllm                 # compile cache -> faster restarts
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]   # give it the GPU
+    # no "ports:" on purpose: only the gateway (and Prometheus) can reach vLLM
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 180s          # startup (load, compile, graphs) takes ~30-60 s
+    restart: unless-stopped
+
+  gateway:
+    build: ../gateway
+    env_file: ../gateway/.env     # API keys + limits, never in this file
+    environment:
+      UPSTREAM: http://vllm:8000
+    ports:
+      - "9000:9000"               # THE way in
+    depends_on:
+      vllm:
+        condition: service_healthy   # start only once vLLM is ready
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9095:9090"     # 9090 is taken by MinIO on this machine
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # local learning setup: no login needed...
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"      # ...which is why it is bound to 127.0.0.1 only
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/llm-serving.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [prometheus]
+    restart: unless-stopped

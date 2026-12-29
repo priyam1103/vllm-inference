@@ -1,0 +1,5 @@
+startup: 4.89
+compile: -
+graph capture: -
+weights: 5.28
+KV cache tokens: 61,440

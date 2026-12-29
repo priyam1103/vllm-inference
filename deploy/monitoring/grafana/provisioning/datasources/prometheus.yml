@@ -1,0 +1,8 @@
+# Tells Grafana where its data comes from (loaded automatically at startup).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prom
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true

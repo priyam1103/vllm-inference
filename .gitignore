@@ -1,0 +1,23 @@
+# Python environments (GBs)
+.vllm/
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+*.env
+
+# Editor / tool state
+.ipynb_checkpoints/
+.jupyter.log
+.vscode/
+.idea/
+
+# Generated at run time
+bench/logs/
+bench/.server_profile
+bench/.server_model
+
+# Large, rebuildable with: python train/train_lora.py
+adapters/
